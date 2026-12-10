@@ -4,6 +4,7 @@
 
 // Dart imports:
 import 'dart:async';
+import 'dart:typed_data';
 
 // Flutter imports:
 import 'package:better_player_plus/src/configuration/better_player_buffering_configuration.dart';
@@ -116,6 +117,11 @@ abstract class VideoPlayerPlatform {
 
   Future<void> setAspectRatio(int? textureId, String aspectRatio) {
     throw UnimplementedError('setAspectRatio() has not been implemented.');
+  }
+
+  /// [Medaad patch] Current video frame as PNG bytes (iOS only), or null.
+  Future<Uint8List?> captureFrame(int? textureId) {
+    throw UnimplementedError('captureFrame() has not been implemented.');
   }
 
   /// Sets the video track parameters (used to select quality of the video)

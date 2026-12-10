@@ -3,6 +3,7 @@ import Flutter
 import AVFoundation
 import AVKit
 import UIKit
+import CoreImage
 
 private var timeRangeContext = 0
 private var statusContext = 0
@@ -10,6 +11,12 @@ private var playbackLikelyToKeepUpContext = 0
 private var playbackBufferEmptyContext = 0
 private var playbackBufferFullContext = 0
 private var presentationSizeContext = 0
+
+/// [Medaad patch] Error type for captureFrame().
+public struct SnapshotError: Error {
+    public let code: String
+    public let message: String
+}
 
 public class BetterPlayer: NSObject, FlutterPlatformView, FlutterStreamHandler, AVPictureInPictureControllerDelegate {
     public private(set) var player: AVPlayer
@@ -34,6 +41,14 @@ public class BetterPlayer: NSObject, FlutterPlatformView, FlutterStreamHandler, 
     public var playerRate: Float = 1.0
     public var overriddenDuration: Int = 0
     public var lastAvPlayerTimeControlStatus: AVPlayer.TimeControlStatus? = nil
+
+    // [Medaad patch] Frame capture (screenshot) support.
+    // The video is rendered by AVPlayerLayer inside a UiKitView, so Flutter's
+    // RepaintBoundary.toImage() cannot see its pixels. We read frames straight
+    // from the player item via AVPlayerItemVideoOutput instead.
+    private var snapshotOutput: AVPlayerItemVideoOutput?
+    private var lastSnapshot: (time: Double, data: Data)?
+    private static let snapshotContext = CIContext(options: nil)
 
     private var pipController: AVPictureInPictureController?
     private var restoreUIOnPipStop: ((Bool) -> Void)?
@@ -216,6 +231,7 @@ public class BetterPlayer: NSObject, FlutterPlatformView, FlutterStreamHandler, 
         // (1/32…32) with intelligible audio, so ×3–×4 is not muted/snapped.
         item.audioTimePitchAlgorithm = .timeDomain
         player.replaceCurrentItem(with: item)
+        attachSnapshotOutput(to: item) // [Medaad patch]
 
         let asset = item.asset
         asset.loadValuesAsynchronously(forKeys: ["tracks"]) {
@@ -234,6 +250,79 @@ public class BetterPlayer: NSObject, FlutterPlatformView, FlutterStreamHandler, 
             }
         }
         addObservers(item)
+    }
+
+    // MARK: - [Medaad patch] Frame capture
+    private func attachSnapshotOutput(to item: AVPlayerItem) {
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        item.add(output)
+        snapshotOutput = output
+        lastSnapshot = nil
+    }
+
+    /// Returns the current video frame as PNG data, or a SnapshotError whose
+    /// code/message are forwarded to Dart (and end up in Crashlytics).
+    /// `copyPixelBuffer` only returns a buffer when there is a *new* frame since
+    /// the last copy, which is often not the case while paused, so we retry a few
+    /// times (nudging the decoder with a zero-tolerance seek when paused) and
+    /// finally fall back to the last captured frame if it is for the same time.
+    public func captureFrame(completion: @escaping (Result<Data, SnapshotError>) -> Void) {
+        captureFrame(attempt: 0, completion: completion)
+    }
+
+    private func captureFrame(attempt: Int, completion: @escaping (Result<Data, SnapshotError>) -> Void) {
+        if disposed {
+            completion(.failure(SnapshotError(code: "PLAYER_DISPOSED", message: "Player is disposed")))
+            return
+        }
+        guard let item = player.currentItem else {
+            completion(.failure(SnapshotError(code: "NO_ITEM", message: "Player has no current item")))
+            return
+        }
+        guard let output = snapshotOutput else {
+            completion(.failure(SnapshotError(code: "NO_OUTPUT", message: "Snapshot output was not attached to the item")))
+            return
+        }
+        let itemTime = item.currentTime()
+        let seconds = CMTimeGetSeconds(itemTime)
+
+        if let pixelBuffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let ci = CIImage(cvPixelBuffer: pixelBuffer)
+                var png: Data? = nil
+                if let cg = BetterPlayer.snapshotContext.createCGImage(ci, from: ci.extent) {
+                    png = UIImage(cgImage: cg).pngData()
+                }
+                DispatchQueue.main.async {
+                    if let png = png {
+                        if seconds.isFinite { self?.lastSnapshot = (seconds, png) }
+                        completion(.success(png))
+                    } else {
+                        completion(.failure(SnapshotError(code: "ENCODE_FAILED", message: "Could not convert pixel buffer to PNG (\(ci.extent.width)x\(ci.extent.height))")))
+                    }
+                }
+            }
+            return
+        }
+
+        if attempt == 0 && player.rate == 0 {
+            player.seek(to: itemTime, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        if attempt < 8 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                self?.captureFrame(attempt: attempt + 1, completion: completion)
+            }
+            return
+        }
+        if let last = lastSnapshot, seconds.isFinite, abs(last.time - seconds) < 0.5 {
+            completion(.success(last.data))
+        } else {
+            completion(.failure(SnapshotError(
+                code: "NO_FRAME",
+                message: "No pixel buffer after \(attempt + 1) attempts (rate=\(player.rate), itemStatus=\(item.status.rawValue), timeControl=\(player.timeControlStatus.rawValue), t=\(seconds))")))
+        }
     }
 
     private func handleStalled() {

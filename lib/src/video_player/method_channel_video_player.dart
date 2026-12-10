@@ -2,6 +2,7 @@
 // ignore_for_file: avoid_annotating_with_dynamic
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:better_player_plus/src/configuration/better_player_buffering_configuration.dart';
 import 'package:better_player_plus/src/core/better_player_utils.dart';
@@ -112,6 +113,10 @@ class MethodChannelVideoPlayer extends VideoPlayerPlatform {
 
   @override
   Future<void> setAspectRatio(int? textureId, String aspectRatio) => _channel.invokeMethod<void>('setAspectRatio', <String, dynamic>{'textureId': textureId, 'ratio': aspectRatio});
+
+  @override
+  Future<Uint8List?> captureFrame(int? textureId) =>
+      _channel.invokeMethod<Uint8List>('captureFrame', <String, dynamic>{'textureId': textureId});
 
   @override
   Future<void> play(int? textureId) => _channel.invokeMethod<void>('play', <String, dynamic>{'textureId': textureId});

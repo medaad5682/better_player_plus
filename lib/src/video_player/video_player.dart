@@ -5,6 +5,7 @@
 // Dart imports:
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:better_player_plus/src/configuration/better_player_buffering_configuration.dart';
 import 'package:better_player_plus/src/video_player/video_player_platform_interface.dart';
 import 'package:flutter/material.dart';
@@ -430,6 +431,16 @@ class VideoPlayerController extends ValueNotifier<VideoPlayerValue> {
   Future<void> setAspectRatio(String aspectRatio) async {
     value = value.copyWith(aspectRatioIOS: aspectRatio);
     await _applyAspectRatio();
+  }
+
+  /// [Medaad patch] Captures the current video frame as PNG bytes.
+  /// iOS only (returns null elsewhere / on failure). Does NOT include any
+  /// Flutter widgets drawn over the video (e.g. watermark).
+  Future<Uint8List?> captureFrame() async {
+    if (!_created || _isDisposed || !Platform.isIOS) {
+      return null;
+    }
+    return _videoPlayerPlatform.captureFrame(_textureId);
   }
 
   Future<void> _applyLooping() async {

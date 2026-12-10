@@ -339,6 +339,15 @@ extension SwiftBetterPlayerPlugin {
                 }
             }
             result(nil)
+        case "captureFrame": // [Medaad patch]
+            player.captureFrame { outcome in
+                switch outcome {
+                case .success(let data):
+                    result(FlutterStandardTypedData(bytes: data))
+                case .failure(let err):
+                    result(FlutterError(code: err.code, message: err.message, details: nil))
+                }
+            }
         case "setAspectRatio":
             guard let aspectRatioValue = argsMap["ratio"] as? String else {
                 result(nil)
