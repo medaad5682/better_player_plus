@@ -212,6 +212,9 @@ public class BetterPlayer: NSObject, FlutterPlatformView, FlutterStreamHandler, 
         self.stalledCount = 0
         self.isStalledCheckStarted = false
         self.playerRate = 1
+        // [Medaad patch] time-domain pitch correction supports any rate
+        // (1/32…32) with intelligible audio, so ×3–×4 is not muted/snapped.
+        item.audioTimePitchAlgorithm = .timeDomain
         player.replaceCurrentItem(with: item)
 
         let asset = item.asset
@@ -445,8 +448,9 @@ public class BetterPlayer: NSObject, FlutterPlatformView, FlutterStreamHandler, 
     }
 
     public func setSpeed(_ speed: Double, result: FlutterResult) {
-        if speed < 0 || speed > 2.0 {
-            result(FlutterError(code: "unsupported_speed", message: "Speed must be >= 0.0 and <= 2.0", details: nil))
+        // [Medaad patch] upper bound raised from 2.0 to 4.0.
+        if speed < 0 || speed > 4.0 {
+            result(FlutterError(code: "unsupported_speed", message: "Speed must be >= 0.0 and <= 4.0", details: nil))
             return
         }
 
